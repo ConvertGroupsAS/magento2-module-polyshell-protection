@@ -32,6 +32,7 @@ class PolyglotFileDetector
      */
     private const PHP_CODE_PATTERNS = [
         'eval(',
+        'assert(',
         'base64_decode',
         'system(',
         'exec(',
@@ -44,6 +45,7 @@ class PolyglotFileDetector
         'fopen(',
         '@copy',
         '$_FILES',
+        '$_GET',
         '$_REQUEST',
         '$_COOKIE',
         '$_POST',
@@ -55,6 +57,15 @@ class PolyglotFileDetector
         'preg_replace',
         '/e"',  // Deprecated /e modifier, evaluated only after PHP opening marker is present
     ];
+
+    /**
+     * PHP opening tag followed by whitespace or a parenthesis. Unlike the bare "<?" or "<?=" bytes,
+     * this sequence does not occur by chance in compressed image data. PHP itself opens the tag only
+     * before whitespace; the parenthesis form is included because file scanners flag it as well.
+     *
+     * @var string
+     */
+    private const PHP_OPENING_TAG_PATTERN = '/<\?php[\s(]/i';
 
     /**
      * Known beacon/signature patterns from active PolyShell campaigns.
@@ -131,6 +142,9 @@ class PolyglotFileDetector
         // Convert binary to searchable format (handle null bytes gracefully)
         $contentSearchable = str_replace("\x00", '', $content);
 
+        // An unambiguous PHP opening tag makes the image a polyglot whatever code follows it.
+        $this->assertNoPhpOpeningTag($contentSearchable);
+
         // Keep campaign signatures always active; these are specific and low-noise.
         $this->assertNoKnownAttackSignatures($contentSearchable);
 
@@ -138,6 +152,19 @@ class PolyglotFileDetector
         // This prevents false positives from short byte sequences in valid image binaries.
         if ($this->containsPhpOpeningMarker($contentSearchable)) {
             $this->assertNoPhpExecutionPatterns($contentSearchable);
+        }
+    }
+
+    /**
+     * @throws InputException
+     */
+    private function assertNoPhpOpeningTag(string $content): void
+    {
+        // preg_match() returns false on a PCRE error: fail closed.
+        if (preg_match(self::PHP_OPENING_TAG_PATTERN, $content) !== 0) {
+            throw new InputException(
+                __('Uploaded file contains executable code and is not permitted for security reasons.')
+            );
         }
     }
 
